@@ -22,6 +22,8 @@
     .ledger-record-actions { flex-wrap: wrap; }
     .ledger-record-actions button { white-space: nowrap; }
     #pauseProjectButton[hidden] { display: none; }
+    #remainingDesignFee { display: flex; align-items: center; padding: 9px 12px; border-radius: 8px; background: #e2eee8; color: #215746; font-weight: 700; font-variant-numeric: tabular-nums; }
+    #remainingDesignFee.invalid { background: #fcebe5; color: #923d26; }
     #endProjectDialog label { display: grid; gap: 6px; margin: 14px 0; }
     #endProjectDialog h2 { margin: 0; }
     #endProjectDialog footer { gap: 10px; }
@@ -189,7 +191,7 @@
   <script src="partner_core.js?v=20261218-ledger-1"></script>
   <script src="partner_api.js?v=20261002-ledger-board-1"></script>
   <script src="partner_board.js?v=20261002-ledger-board-1"></script>
-  <script src="ledger_view.js?v=20261218-ledger-3"></script>
+  <script src="ledger_view.js?v=20261218-ledger-4"></script>
   <script src="partner_ledger_bridge.js?v=20260927-partners-1"></script>
 </body>
 </html>

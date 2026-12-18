@@ -46,6 +46,9 @@ const PROJECT_FIELD_GROUPS = [
     ["项目名称", "项目名称", "text", true], ["记录状态", "记录状态", "select", false, ["正常", "暂缓", "已结束", "已合并"]],
     ["中标状态", "中标状态", "select", false, ["已中标"]],
     ["合同额", "合同额（万元，必填）", "number"],
+    ["已收设计费", "已收设计费（累计，万元）", "number"],
+    ["剩余应收", "剩余应收（万元）", "output"],
+    ["下一阶段收款节点", "下一阶段收款节点"],
     ["结束原因", "归档原因", "select", false, END_REASONS],
     ["项目优先级", "项目优先级", "select", false, ["S", "A", "B", "C"]], ["数据确认状态", "数据确认状态"],
     ["当前进度", "当前进度", "select", false, Object.keys(STAGE_CLASS)], ["当前细分阶段", "当前细分阶段", "select", false, STAGE_ORDER],
@@ -910,7 +913,12 @@ function renderKeyGrid(project) {
     ["是否需要技术介入", field(project, "是否需要技术介入")],
     ["技术配合组", field(project, "技术配合类型")],
     ["技术负责人", field(project, "内部负责人")],
-    ...(isWon(project) ? [["中标状态", "已中标"], ["合同额（万元）", field(project, "合同额")]] : []),
+    ...(isWon(project) ? [
+      ["中标状态", "已中标"], ["合同额（万元）", field(project, "合同额")],
+      ["已收设计费（万元）", project["已收设计费"]?.toString()],
+      ["剩余应收（万元）", designFeeBalance(project["合同额"], project["已收设计费"]).text],
+      ["下一阶段收款节点", field(project, "下一阶段收款节点")],
+    ] : []),
     ...(recordStatus(project) === "已结束" ? [["归档原因", field(project, "结束原因")]] : []),
     ...(field(project, "结束原因") === "未中标" ? [
       ["我方排名", field(project, "我方排名")], ["中标单位", field(project, "中标单位")],
@@ -1235,12 +1243,40 @@ function applyArchiveFields(project, fields) {
   Object.assign(project, fields);
 }
 
+function designFeeBalance(contract, paid) {
+  if (!String(contract ?? "").trim() || !String(paid ?? "").trim()) return {text: "待填写"};
+  // 先转换为整数分，再相减，避免小数减法产生尾差。
+  const total = Math.round(Number(contract) * 1e6);
+  const received = Math.round(Number(paid) * 1e6);
+  if (!Number.isSafeInteger(total) || total <= 0) return {text: "请检查合同额", error: "合同额"};
+  if (!Number.isSafeInteger(received) || received < 0) return {text: "请检查已收金额", error: "已收设计费"};
+  if (received > total) return {text: "已收金额不能超过合同额", error: "已收设计费"};
+  return {text: String((total - received) / 1e6)};
+}
+
+function updateDesignFeeBalance() {
+  const fields = elements.projectEditorFields;
+  const contract = fields.querySelector('[data-editor-key="合同额"]');
+  const paid = fields.querySelector('[data-editor-key="已收设计费"]');
+  const output = fields.querySelector("#remainingDesignFee");
+  const balance = designFeeBalance(contract.value, paid.value);
+  output.value = balance.text;
+  output.classList.toggle("invalid", Boolean(balance.error));
+  for (const input of [contract, paid]) {
+    input.setCustomValidity(balance.error === input.dataset.editorKey ? balance.text : "");
+  }
+}
+
 function updateAwardControls() {
   const control = key => elements.projectEditorFields.querySelector(`[data-editor-key="${key}"]`);
   const won = control("中标状态").value === "已中标";
   const amount = control("合同额");
   showControl(amount, won);
   amount.required = won;
+  showControl(control("已收设计费"), won);
+  showControl(control("下一阶段收款节点"), won);
+  elements.projectEditorFields.querySelector("#remainingDesignFee").closest("label").hidden = !won;
+  if (won) updateDesignFeeBalance();
   const progress = control("当前进度");
   progress.disabled = won;
   if (won) {
@@ -1256,7 +1292,7 @@ function updateAwardControls() {
 }
 
 function editorControl(spec, project) {
-  const value = field(project, spec[0]);
+  const value = project[spec[0]] === 0 ? "0" : field(project, spec[0]);
   const [key, label, type = "text", wide = false, options = []] = spec;
   const attrs = `data-editor-source="project" data-editor-key="${escapeHtml(key)}"`;
   let control;
@@ -1271,8 +1307,13 @@ function editorControl(spec, project) {
     const legacyOption = current && !options.includes(current)
       ? `<option value="${escapeHtml(current)}" selected>${escapeHtml(current)}（当前值）</option>` : "";
     control = `<select ${attrs}><option value="">未选择</option>${legacyOption}${options.map((option) => `<option value="${escapeHtml(option)}"${current === option ? " selected" : ""}>${optionLabel(option)}</option>`).join("")}</select>`;
-  } else if (key === "合同额") {
-    control = `<input ${attrs} type="number" min="0" step="any" inputmode="decimal" value="${escapeHtml(value)}" placeholder="请输入大于 0 的金额">`;
+  } else if (type === "output") {
+    control = '<output id="remainingDesignFee" aria-live="polite"></output>';
+  } else if (key === "合同额" || key === "已收设计费") {
+    const hint = key === "合同额" ? "请输入大于 0 的金额" : "尚未收款请填 0";
+    control = `<input ${attrs} type="number" min="0" step="0.000001" inputmode="decimal" value="${escapeHtml(value)}" placeholder="${hint}">`;
+  } else if (key === "下一阶段收款节点") {
+    control = `<input ${attrs} value="${escapeHtml(value)}" placeholder="日期或收款条件">`;
   } else if (type === "textarea") {
     control = `<textarea ${attrs} rows="3">${escapeHtml(value)}</textarea>`;
   } else {
@@ -1362,6 +1403,8 @@ function submitProjectEditor(event) {
     project["当前进度"] = "维护服务";
   } else if (isWon(oldProject)) {
     delete project["合同额"];
+    delete project["已收设计费"];
+    delete project["下一阶段收款节点"];
   }
   const archiveFields = readArchiveFields(elements.projectEditorFields);
   if (!archiveFields) return;
@@ -1534,7 +1577,8 @@ for (const container of [endDialog, elements.projectEditorFields]) {
     }
   });
   container.addEventListener("input", (event) => {
-    if (event.target.matches('[data-custom-reason], [data-loss], [data-editor-key="合同额"]')) event.target.setCustomValidity("");
+    if (event.target.matches('[data-custom-reason], [data-loss]')) event.target.setCustomValidity("");
+    if (["合同额", "已收设计费"].includes(event.target.dataset.editorKey)) updateDesignFeeBalance();
   });
 }
 
