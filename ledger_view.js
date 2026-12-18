@@ -40,26 +40,23 @@ Object.entries(DETAIL_STAGE_ALIASES).forEach(([legacy, current]) => { PROGRESS_B
 const PRIORITY_ORDER = ["S", "A", "B", "C"];
 const TECHNICAL_GROUP_PRESETS = ["一组", "二组", "丁德强团队", "王启宇团队"];
 const TECHNICAL_GROUP_OPTIONS = [...TECHNICAL_GROUP_PRESETS, "外部团队"];
+const END_REASONS = ["未中标", "商务评价放弃", "其它"];
 const MEETING_GROUP_ORDER = ["一组", "二组", "丁德强组", "未分组项目"];
 const PROJECT_FIELD_GROUPS = [
   ["项目状态", [
     ["项目名称", "项目名称", "text", true], ["记录状态", "记录状态", "select", false, ["正常", "已结束", "已合并"]],
-    ["结束原因", "结束原因", "select", false, ["未中标", "商务评价放弃"]],
+    ["结束原因", "结束原因", "select", false, END_REASONS],
     ["项目优先级", "项目优先级", "select", false, ["S", "A", "B", "C"]], ["数据确认状态", "数据确认状态"],
     ["当前进度", "当前进度", "select", false, Object.keys(STAGE_CLASS)], ["当前细分阶段", "当前细分阶段", "select", false, STAGE_ORDER],
     ["下一节点时间", "下一节点时间", "date"], ["内部负责人", "技术负责人"], ["状态备注", "状态备注", "textarea", true],
     ["下一步工作", "下一步工作", "textarea", true],
   ]],
   ["基础信息", [
-    ["地区", "地区"], ["业主单位", "业主单位"], ["合作单位", "合作单位"], ["业主类型", "业主类型"],
-    ["详细地址", "详细地址", "text", true], ["用地面积", "用地面积"], ["建筑面积", "建筑面积"],
-    ["建设规模", "建设规模", "textarea", true], ["建设内容", "建设内容", "textarea", true],
-    ["策划范围或设计范围", "策划范围或设计范围", "textarea", true], ["总投资", "总投资"], ["预估合同额", "预估合同额"],
+    ["地区", "地区"], ["业主单位", "业主单位"], ["详细地址", "详细地址"],
+    ["建筑面积", "建筑面积"], ["总投资", "总投资"], ["预估合同额", "预估合同额"],
   ]],
   ["协同与关联", [
     ["是否需要技术介入", "是否需要技术介入"], ["技术配合类型", "技术配合组", "select", false, TECHNICAL_GROUP_OPTIONS],
-    ["主项目ID", "主项目 ID"], ["主项目名称", "主项目名称"], ["关联原因", "关联原因", "textarea", true],
-    ["直接业主单位ID", "直接业主单位 ID"], ["平台归属确认状态", "平台归属确认状态"],
   ]],
 ];
 const DETAIL_FIELDS = [
@@ -84,6 +81,7 @@ const state = {
   generatedAt: "",
   dirty: false,
   projectBoards: {},
+  partnerIndex: null,
   projectBoardLoadError: "",
   weeklyReports: [],
 };
@@ -262,6 +260,7 @@ async function loadLedgerSnapshot() {
 
 async function loadProjectDecisionBoards() {
   state.projectBoards = {};
+  state.partnerIndex = null;
   state.projectBoardLoadError = "";
   if (!globalThis.PartnerAPI) throw new Error("白板读取组件未加载。请刷新页面后重试。");
   const ledgerConfig = settings();
@@ -269,6 +268,7 @@ async function loadProjectDecisionBoards() {
   try {
     const result = await PartnerAPI.readIndex(partnerConfig);
     const boards = result.data?.project_boards;
+    state.partnerIndex = result.data;
     state.projectBoards = boards && typeof boards === "object" ? structuredClone(boards) : {};
   } catch (error) {
     state.projectBoardLoadError = error.message || String(error);
@@ -555,15 +555,125 @@ function selectedPlatformIds(projectId, project = {}) {
   return new Set(projectPlatforms(project).map((row) => field(row, "platform_company_id")).filter(Boolean));
 }
 
-function renderPlatformEditor(project) {
-  const companies = [...platformCompanies()].sort((a, b) => field(a, "平台公司名称").localeCompare(field(b, "平台公司名称"), "zh-Hans-CN"));
-  const selected = selectedPlatformIds(field(project, "project_id"), project);
-  const choices = companies.map((company) => {
-    const companyId = field(company, "platform_company_id");
-    const description = [field(company, "地区"), field(company, "资源分类")].filter(Boolean).join(" · ");
-    return `<label class="ledger-platform-choice"><input type="checkbox" data-platform-company-id="${escapeHtml(companyId)}"${selected.has(companyId) ? " checked" : ""}><span><strong>${escapeHtml(field(company, "平台公司名称") || "未命名平台")}</strong><small>${escapeHtml(description || "平台档案")}</small></span></label>`;
+// ICU 的拼音排序边界。不向第三方发送单位名称或搜索内容。
+const pinyinOrder = new Intl.Collator("zh-CN-u-co-pinyin");
+const initials = "ABCDEFGHJKLMNOPQRSTWXYZ";
+const boundaries = pinyinOrder.compare("阿", "\ufdd0B") < 0 && pinyinOrder.compare("八", "\ufdd0B") >= 0
+  ? Array.from(initials, letter => "\ufdd0" + letter)
+  : Array.from("阿八擦搭蛾发噶哈击喀拉妈拿哦啪期然撒塌挖昔压匝");
+const initialCache = new Map();
+
+function nameInitials(value) {
+  const name = value.replace(/重庆/g, "cq").replace(/长(?=沙|春|江|安|城|兴|宁|三角)/g, "c")
+    .replace(/厦门/g, "xm").replace(/银行/g, "yh").replace(/行业/g, "hy")
+    .replace(/乐清/g, "yq").replace(/六安/g, "la").replace(/朝阳/g, "cy");
+  return Array.from(name, ch => {
+    if (!/\p{Script=Han}/u.test(ch)) return ch;
+    if (!initialCache.has(ch)) {
+      const index = boundaries.findLastIndex(start => pinyinOrder.compare(ch, start) >= 0);
+      initialCache.set(ch, initials[Math.max(0, index)].toLowerCase());
+    }
+    return initialCache.get(ch);
   }).join("");
-  return `<section class="ledger-editor-group ledger-platform-editor"><header><div><h3>关联平台公司</h3><p>数据来自平台资源库，可多选；保存项目时同步写回双方关联。</p></div><a href="resources.html" target="_blank" rel="noopener">打开资源库</a></header><div class="ledger-platform-choice-grid">${choices || '<p class="panel-summary">平台资源库中尚无公司，请先新增平台档案。</p>'}</div></section>`;
+}
+
+function searchKey(value) {
+  return String(value || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+function renderAssociations(kind, rows, selected) {
+  const platform = kind === "platform";
+  const title = platform ? "关联平台公司" : "关联合作方";
+  const source = platform ? "平台资源库" : "合作伙伴";
+  const note = platform ? "可多选，保存后同步到平台资源库。" : "可多选，仅保存到项目台账。伙伴档案中的项目关系单独维护。";
+  const attr = platform ? "data-platform-company-id" : "data-partner-id";
+  const choices = rows.sort((a, b) => Number(selected.has(b.id)) - Number(selected.has(a.id))
+    || pinyinOrder.compare(a.name, b.name)).map(row => {
+      const terms = [row.name, row.description, row.alias].filter(Boolean).map(searchKey);
+      const key = [...terms, ...terms.map(nameInitials)].join(" ");
+      return `<label class="ledger-platform-choice" data-lookup="${escapeHtml(key)}">
+        <input type="checkbox" ${attr}="${escapeHtml(row.id)}"${selected.has(row.id) ? " checked" : ""}>
+        <span><strong>${escapeHtml(row.name)}</strong><small>${escapeHtml(row.description)}</small></span>
+      </label>`;
+    }).join("");
+  return `<section class="ledger-editor-group ledger-platform-editor" data-picker="${kind}">
+    <header><div><h3>${title}</h3><p>${note}</p></div>
+      <a href="${platform ? "resources" : "partners"}.html" target="_blank" rel="noopener">打开${source}</a></header>
+    <input type="search" aria-label="搜索${title}" placeholder="搜索名称、地区或拼音首字母" autocomplete="off">
+    <div role="status"></div>
+    <div class="ledger-platform-choice-grid">${choices}</div>
+  </section>`;
+}
+
+function filterAssociations(section) {
+  const words = section.querySelector("input[type=search]").value.split(/\s+/).map(searchKey).filter(Boolean);
+  let count = 0;
+  for (const label of section.querySelectorAll("[data-lookup]")) {
+    label.hidden = !words.every(word => label.dataset.lookup.includes(word));
+    if (!label.hidden) count++;
+  }
+  const checked = section.querySelectorAll("input:checked").length;
+  section.querySelector('[role="status"]').textContent = `已选 ${checked} 家 · ${count ? "显示 " + count + " 家" : words.length ? "没有匹配结果" : "暂无可选单位"}`;
+}
+
+function renderPlatformEditor(project) {
+  const selected = selectedPlatformIds(field(project, "project_id"), project);
+  const rows = platformCompanies().map(company => ({
+    id: field(company, "platform_company_id"), name: field(company, "平台公司名称") || "未命名平台",
+    alias: field(company, "别名"),
+    description: [field(company, "地区"), field(company, "资源分类")].filter(Boolean).join(" · "),
+  }));
+  return renderAssociations("platform", rows, selected);
+}
+
+function partnerName(partner) {
+  return field(partner, "organization_name") || field(partner, "name") || field(partner, "id");
+}
+
+function projectPartners(project) {
+  if (Array.isArray(project["关联合作方"])) return project["关联合作方"];
+  if (!state.partnerIndex || !project.project_id) return [];
+  return PartnerCore.forProject(state.partnerIndex, project.project_id)
+    .filter(({link}) => (!link.role || ["合作伙伴", "合作方"].includes(link.role))
+      && PartnerCore.stageFor(link) !== "合作失败")
+    .map(({partner}) => ({partner_id: partner.id, 名称: partnerName(partner)}));
+}
+
+function renderPartnerEditor(project) {
+  const saved = projectPartners(project);
+  const candidates = PartnerCore.mergePlatformPartners(state.partnerIndex || {partners: []}, platformCompanies());
+  const rows = new Map(candidates.partners.map(p => [p.id, {
+    id: p.id, name: partnerName(p), alias: p.name,
+    description: [p.name !== partnerName(p) && p.name, p.city, p.organization_type].filter(Boolean).join(" · "),
+  }]));
+  for (const link of saved) {
+    if (!rows.has(link.partner_id)) rows.set(link.partner_id, {
+      id: link.partner_id, name: link["名称"] || link.partner_id, description: "原关联 · 档案暂不可用",
+    });
+  }
+  const warning = state.partnerIndex ? "" : '<p class="muted">未能读取伙伴档案，请刷新台账。当前仅显示原关联和资源库候选单位。</p>';
+  return warning + renderAssociations("partner", [...rows.values()], new Set(saved.map(link => link.partner_id)));
+}
+
+function syncProjectPartners(project) {
+  const inputs = [...elements.projectEditorFields.querySelectorAll("[data-partner-id]")];
+  if (!inputs.some(input => input.checked !== input.defaultChecked)) return;
+  const previous = new Map(projectPartners(project).map(row => [row.partner_id, row]));
+  project["关联合作方"] = inputs.filter(input => input.checked).map(input => ({
+    ...previous.get(input.dataset.partnerId), partner_id: input.dataset.partnerId,
+    名称: input.closest("label").querySelector("strong").textContent,
+  }));
+}
+
+function renderPartnerSection(project) {
+  const links = projectPartners(project).map(link => {
+    const current = state.partnerIndex?.partners.find(p => p.id === link.partner_id);
+    const name = current ? partnerName(current) : link["名称"] || link.partner_id;
+    return `<a href="partners.html?partner=${encodeURIComponent(link.partner_id)}">${escapeHtml(name)}</a>`;
+  });
+  const empty = !state.partnerIndex && !Array.isArray(project["关联合作方"]) ? "伙伴档案暂不可用" : "尚未关联合作方";
+  return `<section class="ledger-platform-section" id="ledgerPartnerSection"><header><h4>关联合作方</h4>
+    <a href="partners.html">查看合作伙伴</a></header><div class="ledger-platform-tags">${links.join("") || `<span>${empty}</span>`}</div></section>`;
 }
 
 function syncProjectPlatformLinks(project) {
@@ -648,6 +758,7 @@ function applyFilters() {
       field(project, "当前细分阶段"),
       field(project, "下一步工作"),
       platformNames(project),
+      projectPartners(project).map(row => row["名称"]).join(" "),
     ].join(" ").toLowerCase();
     return (!query || haystack.includes(query))
       && (!progress || field(project, "当前进度") === progress)
@@ -764,8 +875,9 @@ function renderKeyGrid(project) {
     ["业主单位", field(project, "业主单位")],
     ["平台公司", platformNames(project)],
     ["地区", field(project, "地区")],
-    ["合作单位", field(project, "合作单位")],
-    ["业主类型", field(project, "业主类型")],
+    ["详细地址", field(project, "详细地址")],
+    ["建筑面积", field(project, "建筑面积")],
+    ["总投资", field(project, "总投资")],
     ["当前进度", field(project, "当前进度")],
     ["当前细分阶段", normalizeDetailStage(field(project, "当前细分阶段"))],
     ["下一节点时间", field(project, "下一节点时间")],
@@ -1011,18 +1123,46 @@ function renderObjectTable(title, value) {
   return section(title, "暂无结构化详情。");
 }
 
+function endReasonControls(value = "") {
+  const custom = value && !END_REASONS.slice(0, 2).includes(value);
+  const selected = custom ? "其它" : value;
+  return `<label data-end-select>结束原因<select data-editor-key="结束原因" required>
+    <option value="">请选择结束原因</option>
+    ${END_REASONS.map(reason => `<option${selected === reason ? " selected" : ""}>${reason}</option>`).join("")}
+  </select></label>
+  <label data-end-custom>其它原因<input data-custom-reason value="${escapeHtml(custom ? value : "")}" placeholder="请填写结束原因" autocomplete="off"></label>`;
+}
+
+function updateEndReason(container) {
+  const status = container.querySelector('[data-editor-key="记录状态"]');
+  const ended = !status || status.value === "已结束";
+  const select = container.querySelector('[data-editor-key="结束原因"]');
+  const custom = container.querySelector("[data-custom-reason]");
+  select.closest("label").hidden = select.disabled = !ended;
+  const needsText = ended && select.value === "其它";
+  custom.closest("label").hidden = custom.disabled = !needsText;
+  custom.required = needsText;
+  custom.setCustomValidity("");
+}
+
+function readEndReason(container) {
+  const select = container.querySelector('[data-editor-key="结束原因"]');
+  if (select.disabled) return "";
+  if (select.value !== "其它") return select.value || null;
+  const input = container.querySelector("[data-custom-reason]");
+  if (input.value.trim()) return input.value.trim();
+  input.setCustomValidity("请填写结束原因");
+  input.reportValidity();
+  return null;
+}
+
 function editorControl(spec, value, source = "project") {
   const [key, label, type = "text", wide = false, options = []] = spec;
   const attrs = `data-editor-source="${source}" data-editor-key="${escapeHtml(key)}"`;
   let control;
   if (type === "select") {
     const current = String(value || "");
-    if (key === "技术配合类型") {
-      const isExternal = Boolean(current) && !TECHNICAL_GROUP_PRESETS.includes(current);
-      const selected = isExternal ? "外部团队" : current;
-      control = `<select ${attrs}><option value="">未选择</option>${options.map((option) => `<option value="${escapeHtml(option)}"${selected === option ? " selected" : ""}>${escapeHtml(option)}</option>`).join("")}</select>`;
-      return `<label class="${wide ? "wide" : ""}">${escapeHtml(label)}${control}</label><label id="externalTechnicalGroupLabel"${selected === "外部团队" ? "" : " hidden"}>外部团队名称<input id="externalTechnicalGroupInput" value="${escapeHtml(isExternal ? current : "")}" autocomplete="off" placeholder="请填写团队名称"></label>`;
-    }
+    if (key === "结束原因") return endReasonControls(current);
     const legacyOption = current && !options.includes(current)
       ? `<option value="${escapeHtml(current)}" selected>${escapeHtml(current)}（当前值）</option>` : "";
     control = `<select ${attrs}><option value="">未选择</option>${legacyOption}${options.map((option) => `<option value="${escapeHtml(option)}"${current === option ? " selected" : ""}>${escapeHtml(option)}</option>`).join("")}</select>`;
@@ -1077,9 +1217,11 @@ function openProjectEditor(project = null) {
   elements.projectEditorTitle.textContent = projectId ? `编辑：${field(current, "项目名称") || projectId}` : "新建项目";
   elements.projectEditorDialog.dataset.projectId = projectId;
   const groups = PROJECT_FIELD_GROUPS.map(([title, specs]) => `<section class="ledger-editor-group"><h3>${escapeHtml(title)}</h3><div class="ledger-editor-grid">${specs.map((spec) => editorControl(spec, current[spec[0]] || "")).join("")}</div></section>`);
-  groups.push(renderPlatformEditor(current));
+  groups.push(renderPlatformEditor(current), renderPartnerEditor(current));
   elements.projectEditorFields.innerHTML = groups.join("");
+  elements.projectEditorFields.querySelectorAll("[data-picker]").forEach(filterAssociations);
   updateProjectEditorDetailStages(current["当前细分阶段"]);
+  updateEndReason(elements.projectEditorFields);
   elements.projectEditorDialog.showModal();
 }
 
@@ -1106,17 +1248,12 @@ function submitProjectEditor(event) {
     const value = input.value.trim();
     if (source === "project") project[key] = value;
   }
-  if (project["技术配合类型"] === "外部团队") {
-    const externalName = document.getElementById("externalTechnicalGroupInput")?.value.trim() || "";
-    if (!externalName) {
-      showResult("请填写外部团队名称。", "error");
-      document.getElementById("externalTechnicalGroupInput")?.focus();
-      return;
-    }
-    project["技术配合类型"] = externalName;
-  }
+  const reason = readEndReason(elements.projectEditorFields);
+  if (reason === null) return;
+  project["结束原因"] = reason;
   if (!field(project, "项目名称")) return;
   syncProjectPlatformLinks(project);
+  syncProjectPartners(project);
   project["记录状态"] = field(project, "记录状态") || "正常";
   project["最近更新时间"] = nowText();
   const index = state.projects.findIndex((row) => field(row, "project_id") === projectId);
@@ -1188,6 +1325,7 @@ function renderProjectDetail() {
   elements.detailBody.innerHTML = `
     ${renderKeyGrid(project)}
     ${renderPlatformSection(project)}
+    ${renderPartnerSection(project)}
     <section class="work-item">${escapeHtml(field(project, "下一步工作") || "暂无下一步工作。")}</section>
     ${projectDecisionBoard(id) ? '<div id="projectDecisionBoard"></div>' : ""}
     ${renderProgressSection(id)}
@@ -1267,24 +1405,47 @@ elements.editProjectButton.addEventListener("click", () => {
   const project = state.projects.find((row) => field(row, "project_id") === state.selectedProjectId);
   if (project) openProjectEditor(project);
 });
+const endDialog = document.getElementById("endProjectDialog");
+for (const container of [endDialog, elements.projectEditorFields]) {
+  container.addEventListener("change", (event) => {
+    if (["记录状态", "结束原因"].includes(event.target.dataset.editorKey)) {
+      updateEndReason(container);
+      if (event.target.value === "其它") container.querySelector("[data-custom-reason]").focus();
+    }
+  });
+  container.addEventListener("input", (event) => {
+    if (event.target.matches("[data-custom-reason]")) event.target.setCustomValidity("");
+  });
+}
+
+function setProjectEnd(project, reason) {
+  project["记录状态"] = reason ? "已结束" : "正常";
+  project["结束原因"] = reason;
+  project["最近更新时间"] = nowText();
+  markDirty(`项目已${reason ? "结束" : "恢复"}并暂存，点击“保存到 GitHub”后生效。`);
+  renderAll();
+}
+
 elements.archiveProjectButton.addEventListener("click", () => {
   const project = state.projects.find((row) => field(row, "project_id") === state.selectedProjectId);
   if (!project) return;
-  const restoring = recordStatus(project) === "已结束";
-  let reason = "";
-  if (!restoring) {
-    reason = prompt("请选择结束原因并输入：未中标 或 商务评价放弃", field(project, "结束原因"));
-    if (reason === null) return;
-    reason = reason.trim();
-    if (!["未中标", "商务评价放弃"].includes(reason)) { showResult("结束原因必须是“未中标”或“商务评价放弃”。", "error"); return; }
+  if (recordStatus(project) === "已结束") {
+    if (confirm(`确定恢复“${field(project, "项目名称")}”吗？`)) setProjectEnd(project, "");
+    return;
   }
-  const action = restoring ? "恢复" : "结束";
-  if (!confirm(`确定${action}“${field(project, "项目名称")}”吗？${reason ? `结束原因：${reason}` : ""}`)) return;
-  project["记录状态"] = restoring ? "正常" : "已结束";
-  project["结束原因"] = restoring ? "" : reason;
-  project["最近更新时间"] = nowText();
-  markDirty(`项目已${action}并暂存，点击“保存到 GitHub”后生效。`);
-  renderAll();
+  endDialog.dataset.projectId = state.selectedProjectId;
+  document.getElementById("endProjectName").textContent = field(project, "项目名称");
+  document.getElementById("endProjectFields").innerHTML = endReasonControls();
+  updateEndReason(endDialog);
+  endDialog.showModal();
+});
+document.getElementById("endProjectForm").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const project = state.projects.find((row) => field(row, "project_id") === endDialog.dataset.projectId);
+  const reason = readEndReason(endDialog);
+  if (!project || !reason) return;
+  setProjectEnd(project, reason);
+  endDialog.close();
 });
 elements.deleteProjectButton.addEventListener("click", () => {
   const project = state.projects.find((row) => field(row, "project_id") === state.selectedProjectId);
@@ -1300,17 +1461,17 @@ elements.deleteProjectButton.addEventListener("click", () => {
   refreshFilters(); renderAll();
 });
 elements.projectEditorForm.addEventListener("submit", submitProjectEditor);
-elements.projectEditorFields.addEventListener("change", (event) => {
-  if (event.target.matches('[data-editor-key="当前进度"]')) updateProjectEditorDetailStages();
+elements.projectEditorFields.addEventListener("input", (event) => {
+  const section = event.target.closest("[data-picker]");
+  if (!section) return;
+  filterAssociations(section);
+  if (event.target.type === "search") section.querySelector(".ledger-platform-choice-grid").scrollTop = 0;
+});
+elements.projectEditorFields.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && event.target.type === "search" && !event.isComposing) event.preventDefault();
 });
 elements.projectEditorFields.addEventListener("change", (event) => {
-  if (event.target.dataset.editorKey !== "技术配合类型") return;
-  const externalLabel = document.getElementById("externalTechnicalGroupLabel");
-  if (externalLabel) externalLabel.hidden = event.target.value !== "外部团队";
-  if (event.target.value !== "外部团队") {
-    const input = document.getElementById("externalTechnicalGroupInput");
-    if (input) input.value = "";
-  }
+  if (event.target.matches('[data-editor-key="当前进度"]')) updateProjectEditorDetailStages();
 });
 elements.progressEditorForm.addEventListener("submit", submitProgressEditor);
 document.querySelectorAll("[data-close-dialog]").forEach((button) => button.addEventListener("click", () => button.closest("dialog").close()));

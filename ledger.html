@@ -6,6 +6,19 @@
   <title>线上项目台账</title>
   <link rel="stylesheet" href="partners.css?v=20261002-ledger-board-1">
   <link rel="stylesheet" href="styles.css?v=20260927-online-to-local-1">
+  <style>
+    #projectEditorFields [hidden], #endProjectDialog [hidden] { display: none; }
+    .ledger-editor-group, .ledger-editor-grid label, .ledger-platform-choice { min-width: 0; overflow-wrap: anywhere; }
+    .ledger-platform-editor input[type="search"] { margin-top: 12px; }
+    .ledger-platform-editor [role="status"] { margin-top: 8px; font-size: 13px; color: var(--muted); }
+    .ledger-platform-editor .ledger-platform-choice-grid { margin-top: 6px; }
+    #endProjectDialog { width: min(440px, 92vw); }
+    #endProjectDialog label { display: grid; gap: 6px; margin: 14px 0; }
+    #endProjectDialog h2 { margin: 0; }
+    #endProjectDialog footer { gap: 10px; }
+    #endProjectDialog button { white-space: nowrap; }
+    #endProjectDialog::backdrop { background: rgb(25 36 42 / 38%); }
+  </style>
 </head>
 <body class="ledger-view-page">
   <header class="app-topbar">
@@ -121,6 +134,15 @@
     </form>
   </dialog>
 
+  <dialog id="endProjectDialog" class="resource-dialog" aria-labelledby="endProjectTitle">
+    <form id="endProjectForm" method="dialog">
+      <header><h2 id="endProjectTitle">结束项目</h2><button type="button" data-close-dialog>取消</button></header>
+      <p id="endProjectName"></p>
+      <div id="endProjectFields"></div>
+      <footer><span class="muted">确认后暂存，保存到 GitHub 后生效。</span><button type="submit">确认结束</button></footer>
+    </form>
+  </dialog>
+
   <dialog id="progressEditorDialog" class="resource-dialog">
     <form id="progressEditorForm" method="dialog">
       <header><div><p class="eyebrow">PROGRESS RECORD</p><h2 id="progressEditorTitle">新增推进记录</h2></div><button value="cancel" type="button" data-close-dialog>关闭</button></header>
@@ -151,10 +173,10 @@
   </dialog>
 
   <script src="weekly_markdown.js?v=20260927-online-to-local-1"></script>
-  <script src="partner_core.js?v=20261002-ledger-board-1"></script>
+  <script src="partner_core.js?v=20261218-ledger-1"></script>
   <script src="partner_api.js?v=20261002-ledger-board-1"></script>
   <script src="partner_board.js?v=20261002-ledger-board-1"></script>
-  <script src="ledger_view.js?v=20261015-stage-linkage-1"></script>
+  <script src="ledger_view.js?v=20261218-ledger-1"></script>
   <script src="partner_ledger_bridge.js?v=20260927-partners-1"></script>
 </body>
 </html>
