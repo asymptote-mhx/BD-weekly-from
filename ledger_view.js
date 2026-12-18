@@ -40,12 +40,13 @@ Object.entries(DETAIL_STAGE_ALIASES).forEach(([legacy, current]) => { PROGRESS_B
 const PRIORITY_ORDER = ["S", "A", "B", "C"];
 const TECHNICAL_GROUP_PRESETS = ["一组", "二组", "丁德强团队", "王启宇团队"];
 const TECHNICAL_GROUP_OPTIONS = [...TECHNICAL_GROUP_PRESETS, "外部团队"];
-const END_REASONS = ["未中标", "商务评价放弃", "其它"];
-const MEETING_GROUP_ORDER = ["一组", "二组", "丁德强组", "未分组项目"];
+const END_REASONS = ["未中标", "商务评价放弃", "已竣工", "其它"];
 const PROJECT_FIELD_GROUPS = [
   ["项目状态", [
     ["项目名称", "项目名称", "text", true], ["记录状态", "记录状态", "select", false, ["正常", "已结束", "已合并"]],
-    ["结束原因", "结束原因", "select", false, END_REASONS],
+    ["中标状态", "中标状态", "select", false, ["已中标"]],
+    ["合同额", "合同额（万元，必填）", "number"],
+    ["结束原因", "归档原因", "select", false, END_REASONS],
     ["项目优先级", "项目优先级", "select", false, ["S", "A", "B", "C"]], ["数据确认状态", "数据确认状态"],
     ["当前进度", "当前进度", "select", false, Object.keys(STAGE_CLASS)], ["当前细分阶段", "当前细分阶段", "select", false, STAGE_ORDER],
     ["下一节点时间", "下一节点时间", "date"], ["内部负责人", "技术负责人"], ["状态备注", "状态备注", "textarea", true],
@@ -330,7 +331,7 @@ function synchronizedPlatformProjects(snapshot) {
 
 async function saveLedgerMaster(commitMessage = "") {
   if (!state.snapshot || !state.sha) throw new Error("请先读取 GitHub 主档。");
-  if (!masterReady()) throw new Error("当前文件仍是旧快照。请先执行 Excel → GitHub 主档迁移，避免丢失结束项目。");
+  if (!masterReady()) throw new Error("当前文件仍是旧快照。请先执行 Excel → GitHub 主档迁移，避免丢失归档项目。");
   validateBrowserMaster();
   const config = settings();
   if (!config.token) throw new Error("请先填写 GitHub token。");
@@ -724,6 +725,10 @@ function isActiveProject(project) {
   return recordStatus(project) === "正常";
 }
 
+function isWon(project) {
+  return field(project, "中标状态") === "已中标";
+}
+
 function uniqueOptions(key) {
   return [...new Set(state.projects.map((project) => field(project, key)).filter(Boolean))]
     .sort((a, b) => a.localeCompare(b, "zh-Hans-CN"));
@@ -764,7 +769,7 @@ function applyFilters() {
       && (!progress || field(project, "当前进度") === progress)
       && (!region || field(project, "地区") === region)
       && (!technical || field(project, "技术配合类型") === technical)
-      && (!status || recordStatus(project) === status);
+      && (!status || (status === "已中标" ? isActiveProject(project) && isWon(project) : recordStatus(project) === status));
   }).sort((a, b) => compareProjects(a, b, sortBy));
 }
 
@@ -836,7 +841,7 @@ function cardClass(project) {
 function renderProjectList() {
   const normalCount = state.projects.filter((project) => recordStatus(project) === "正常").length;
   const endedCount = state.projects.filter((project) => recordStatus(project) === "已结束").length;
-  elements.projectCount.textContent = `当前 ${state.filtered.length} 个；正常 ${normalCount} 个，已结束 ${endedCount} 个，总计 ${state.projects.length} 个`;
+  elements.projectCount.textContent = `当前 ${state.filtered.length} 个；正常 ${normalCount} 个，已归档 ${endedCount} 个，总计 ${state.projects.length} 个`;
   if (!state.filtered.length) {
     elements.projectList.innerHTML = '<div class="empty-state">没有匹配的项目。</div>';
     return;
@@ -849,7 +854,7 @@ function renderProjectList() {
         <span class="stage-block ${stageClass(project)}">${escapeHtml(field(project, "当前进度") || "未指定")}</span>
         <span>
           <span class="project-card-topline">
-            <strong class="project-name">${escapeHtml(field(project, "项目名称") || "未命名项目")}</strong>
+            <strong class="project-name">${isWon(project) ? '<span class="ledger-bid-label">已中标</span>' : ""}${escapeHtml(field(project, "项目名称") || "未命名项目")}</strong>
             <em>${escapeHtml(field(project, "项目优先级") || "未评级")}</em>
           </span>
           <span class="project-meta">
@@ -871,6 +876,7 @@ function metric(label, value) {
 }
 
 function renderKeyGrid(project) {
+  const pastLosses = Array.isArray(project["历史未中标记录"]) ? project["历史未中标记录"] : [];
   const items = [
     ["业主单位", field(project, "业主单位")],
     ["平台公司", platformNames(project)],
@@ -886,7 +892,17 @@ function renderKeyGrid(project) {
     ["是否需要技术介入", field(project, "是否需要技术介入")],
     ["技术配合组", field(project, "技术配合类型")],
     ["技术负责人", field(project, "内部负责人")],
-    ...(recordStatus(project) === "已结束" ? [["结束原因", field(project, "结束原因")]] : []),
+    ...(isWon(project) ? [["中标状态", "已中标"], ["合同额（万元）", field(project, "合同额")]] : []),
+    ...(recordStatus(project) === "已结束" ? [["归档原因", field(project, "结束原因")]] : []),
+    ...(field(project, "结束原因") === "未中标" ? [
+      ["我方排名", field(project, "我方排名")], ["中标单位", field(project, "中标单位")],
+      ["中标金额（万元）", field(project, "中标金额")], ["投标备注", field(project, "投标备注")],
+    ] : []),
+    ...pastLosses.map(row => ["历史未中标记录", [
+      field(row, "我方排名") && `第 ${field(row, "我方排名")} 名`,
+      field(row, "中标单位"), field(row, "中标金额") && `${field(row, "中标金额")} 万元`,
+      field(row, "投标备注"),
+    ].filter(Boolean).join(" · ")]),
   ];
   return `<div class="detail-grid">${items.map(([label, value]) => metric(label, value)).join("")}</div>`;
 }
@@ -1051,11 +1067,12 @@ function exportWeeklyReportMarkdown() {
   showResult(`已导出工作小结：${projects.length} 个项目。`, "success");
 }
 
-function meetingGroupName(value) {
-  const normalized = String(value || "").trim();
-  if (normalized === "一组" || normalized === "二组") return normalized;
-  if (normalized === "丁德强团队" || normalized === "丁德强组") return "丁德强组";
-  return "未分组项目";
+function compareMeetingProjects(a, b) {
+  return Number(isWon(b)) - Number(isWon(a))
+    || progressIndex(a) - progressIndex(b)
+    || stageIndex(a) - stageIndex(b)
+    || priorityIndex(a) - priorityIndex(b)
+    || compareText(a, b, "项目名称");
 }
 
 function meetingScale(project) {
@@ -1072,25 +1089,20 @@ function exportMeetingListExcelHtml() {
     showResult("没有可导出的项目。", "error");
     return;
   }
-  const groups = new Map(MEETING_GROUP_ORDER.map((name) => [name, []]));
-  projects.forEach((project) => {
-    const group = meetingGroupName(field(project, "技术配合类型"));
-    if (!groups.has(group)) groups.set(group, []);
-    groups.get(group).push(project);
-  });
-  groups.forEach((rows) => rows.sort(comparePriorityThenStageThenName));
   const tableRows = [
-    "<tr><th>项目优先级</th><th>项目名称</th><th>规模</th><th>进度</th><th>下一节点时间</th><th>预估合同额</th></tr>",
+    "<tr><th>项目优先级</th><th>项目名称</th><th>中标状态</th><th>技术配合组</th><th>规模</th><th>进度</th><th>细分阶段</th><th>下一节点时间</th><th>预估合同额</th><th>合同额（万元）</th></tr>",
   ];
-  MEETING_GROUP_ORDER.forEach((group) => {
-    const rows = groups.get(group) || [];
-    if (!rows.length) return;
-    tableRows.push(`<tr class="group"><td colspan="6">${escapeHtml(group)}</td></tr>`);
-    rows.forEach((project) => {
-      tableRows.push(`<tr><td>${escapeHtml(field(project, "项目优先级"))}</td><td>${escapeHtml(field(project, "项目名称"))}</td><td>${escapeHtml(meetingScale(project))}</td><td>${escapeHtml(field(project, "当前进度"))}</td><td>${escapeHtml(field(project, "下一节点时间"))}</td><td>${escapeHtml(field(project, "预估合同额"))}</td></tr>`);
-    });
-  });
-  const html = `<!doctype html><html><head><meta charset="utf-8"><style>table{border-collapse:collapse;font-family:"Microsoft YaHei",Arial,sans-serif;font-size:12px}th,td{border:1px solid #999;padding:6px 8px;vertical-align:top}th{background:#e8ddcb}.group td{background:#d6e3dc;font-weight:bold}</style></head><body><table>${tableRows.join("")}</table></body></html>`;
+  for (const project of projects.slice().sort(compareMeetingProjects)) {
+    const won = isWon(project);
+    const cells = [
+      field(project, "项目优先级"), field(project, "项目名称"), won ? "已中标" : "",
+      field(project, "技术配合类型") || "未分组", meetingScale(project), field(project, "当前进度"),
+      normalizeDetailStage(field(project, "当前细分阶段")), field(project, "下一节点时间"),
+      field(project, "预估合同额"), won ? field(project, "合同额") : "",
+    ];
+    tableRows.push(`<tr${won ? ' class="won"' : ""}>${cells.map(value => `<td>${escapeHtml(value)}</td>`).join("")}</tr>`);
+  }
+  const html = `<!doctype html><html><head><meta charset="utf-8"><style>table{border-collapse:collapse;font-family:"Microsoft YaHei",Arial,sans-serif;font-size:12px}th,td{border:1px solid #999;padding:6px 8px;vertical-align:top}th{background:#e8ddcb}.won td{background:#d6e3dc}</style></head><body><table>${tableRows.join("")}</table></body></html>`;
   const stamp = new Date().toISOString().slice(2, 10).replace(/-/g, "");
   downloadText(`${stamp}_部门例会项目清单.xls`, html, "application/vnd.ms-excel;charset=utf-8");
   showResult(`已导出例会清单：${projects.length} 个项目。`, "success");
@@ -1123,49 +1135,125 @@ function renderObjectTable(title, value) {
   return section(title, "暂无结构化详情。");
 }
 
-function endReasonControls(value = "") {
-  const custom = value && !END_REASONS.slice(0, 2).includes(value);
+function endReasonControls(project) {
+  const value = field(project, "结束原因");
+  const custom = value && !END_REASONS.includes(value);
   const selected = custom ? "其它" : value;
-  return `<label data-end-select>结束原因<select data-editor-key="结束原因" required>
-    <option value="">请选择结束原因</option>
-    ${END_REASONS.map(reason => `<option${selected === reason ? " selected" : ""}>${reason}</option>`).join("")}
+  const saved = key => escapeHtml(field(project, key));
+  return `<label data-end-select>归档原因<select data-editor-key="结束原因" required>
+    <option value="">请选择归档原因</option>
+    ${END_REASONS.map(reason => `<option value="${reason}"${selected === reason ? " selected" : ""}>${reason}</option>`).join("")}
   </select></label>
-  <label data-end-custom>其它原因<input data-custom-reason value="${escapeHtml(custom ? value : "")}" placeholder="请填写结束原因" autocomplete="off"></label>`;
+  <label data-end-custom>其它原因<input data-custom-reason value="${escapeHtml(custom ? value : "")}" placeholder="请填写归档原因" required autocomplete="off"></label>
+  <label>我方排名（必填）<input data-loss data-editor-key="我方排名" type="number" min="1" step="1" required placeholder="例如：2" value="${saved("我方排名")}"></label>
+  <label>中标单位（必填）<input data-loss data-editor-key="中标单位" required value="${saved("中标单位")}"></label>
+  <label>中标金额（万元，选填）<input data-loss data-editor-key="中标金额" type="number" min="0" step="any" value="${saved("中标金额")}"></label>
+  <label>投标备注（选填）<input data-loss data-editor-key="投标备注" value="${saved("投标备注")}"></label>`;
+}
+
+function showControl(input, visible) {
+  input.closest("label").hidden = input.disabled = !visible;
+  input.setCustomValidity("");
 }
 
 function updateEndReason(container) {
   const status = container.querySelector('[data-editor-key="记录状态"]');
   const ended = !status || status.value === "已结束";
+  const won = container.querySelector('[data-editor-key="中标状态"]')?.value === "已中标";
   const select = container.querySelector('[data-editor-key="结束原因"]');
-  const custom = container.querySelector("[data-custom-reason]");
-  select.closest("label").hidden = select.disabled = !ended;
-  const needsText = ended && select.value === "其它";
-  custom.closest("label").hidden = custom.disabled = !needsText;
-  custom.required = needsText;
-  custom.setCustomValidity("");
+  if (status) {
+    select.querySelector('[value="未中标"]').disabled = won;
+    if (won && select.value === "未中标") select.value = "";
+  }
+  showControl(select, ended);
+  showControl(container.querySelector("[data-custom-reason]"), ended && select.value === "其它");
+  for (const input of container.querySelectorAll("[data-loss]")) {
+    showControl(input, ended && select.value === "未中标");
+  }
 }
 
-function readEndReason(container) {
-  const select = container.querySelector('[data-editor-key="结束原因"]');
-  if (select.disabled) return "";
-  if (select.value !== "其它") return select.value || null;
-  const input = container.querySelector("[data-custom-reason]");
-  if (input.value.trim()) return input.value.trim();
-  input.setCustomValidity("请填写结束原因");
+function invalidBidField(input, message) {
+  input.setCustomValidity(message);
   input.reportValidity();
   return null;
 }
 
-function editorControl(spec, value, source = "project") {
+function readArchiveFields(container) {
+  const select = container.querySelector('[data-editor-key="结束原因"]');
+  if (select.disabled) return {"结束原因": ""};
+  const fields = {"结束原因": select.value};
+  if (select.value === "其它") {
+    const input = container.querySelector("[data-custom-reason]");
+    const reason = input.value.trim();
+    if (!reason) return invalidBidField(input, "请填写归档原因");
+    if (END_REASONS.includes(reason)) return invalidBidField(input, "请直接选择对应的归档原因");
+    fields["结束原因"] = reason;
+  } else if (select.value === "未中标") {
+    for (const input of container.querySelectorAll("[data-loss]")) {
+      const value = input.value.trim();
+      if (input.required && !value) return invalidBidField(input, "请填写" + input.dataset.editorKey);
+      if (input.dataset.editorKey === "中标金额" && value && !(Number(value) > 0)) {
+        return invalidBidField(input, "中标金额应大于 0");
+      }
+      fields[input.dataset.editorKey] = value;
+    }
+  }
+  return fields;
+}
+
+function applyArchiveFields(project, fields) {
+  if (field(project, "结束原因") === "未中标" && fields["结束原因"] !== "未中标") {
+    const previous = {};
+    for (const key of ["我方排名", "中标单位", "中标金额", "投标备注"]) {
+      if (field(project, key)) previous[key] = project[key];
+      delete project[key];
+    }
+    if (Object.keys(previous).length) {
+      const history = Array.isArray(project["历史未中标记录"]) ? project["历史未中标记录"] : [];
+      project["历史未中标记录"] = [...history, {...previous, 记录时间: field(project, "最近更新时间")}];
+    }
+  }
+  Object.assign(project, fields);
+}
+
+function updateAwardControls() {
+  const control = key => elements.projectEditorFields.querySelector(`[data-editor-key="${key}"]`);
+  const won = control("中标状态").value === "已中标";
+  const amount = control("合同额");
+  showControl(amount, won);
+  amount.required = won;
+  const progress = control("当前进度");
+  progress.disabled = won;
+  if (won) {
+    progress.dataset.previous = progress.value;
+    progress.dataset.stage = control("当前细分阶段").value;
+    progress.value = "维护服务";
+    updateProjectEditorDetailStages();
+  } else if (progress.dataset.previous !== undefined) {
+    progress.value = progress.dataset.previous;
+    updateProjectEditorDetailStages(progress.dataset.stage);
+  }
+  updateEndReason(elements.projectEditorFields);
+}
+
+function editorControl(spec, project) {
+  const value = field(project, spec[0]);
   const [key, label, type = "text", wide = false, options = []] = spec;
-  const attrs = `data-editor-source="${source}" data-editor-key="${escapeHtml(key)}"`;
+  const attrs = `data-editor-source="project" data-editor-key="${escapeHtml(key)}"`;
   let control;
   if (type === "select") {
     const current = String(value || "");
-    if (key === "结束原因") return endReasonControls(current);
+    if (key === "结束原因") return endReasonControls(project);
+    const optionLabel = option => {
+      if (key === "记录状态" && option === "已结束") return "已归档";
+      if (key === "中标状态" && option === "已中标") return "中标项目";
+      return escapeHtml(option);
+    };
     const legacyOption = current && !options.includes(current)
       ? `<option value="${escapeHtml(current)}" selected>${escapeHtml(current)}（当前值）</option>` : "";
-    control = `<select ${attrs}><option value="">未选择</option>${legacyOption}${options.map((option) => `<option value="${escapeHtml(option)}"${current === option ? " selected" : ""}>${escapeHtml(option)}</option>`).join("")}</select>`;
+    control = `<select ${attrs}><option value="">未选择</option>${legacyOption}${options.map((option) => `<option value="${escapeHtml(option)}"${current === option ? " selected" : ""}>${optionLabel(option)}</option>`).join("")}</select>`;
+  } else if (key === "合同额") {
+    control = `<input ${attrs} type="number" min="0" step="any" inputmode="decimal" value="${escapeHtml(value)}" placeholder="请输入大于 0 的金额">`;
   } else if (type === "textarea") {
     control = `<textarea ${attrs} rows="3">${escapeHtml(value)}</textarea>`;
   } else {
@@ -1216,12 +1304,12 @@ function openProjectEditor(project = null) {
   const projectId = field(current, "project_id");
   elements.projectEditorTitle.textContent = projectId ? `编辑：${field(current, "项目名称") || projectId}` : "新建项目";
   elements.projectEditorDialog.dataset.projectId = projectId;
-  const groups = PROJECT_FIELD_GROUPS.map(([title, specs]) => `<section class="ledger-editor-group"><h3>${escapeHtml(title)}</h3><div class="ledger-editor-grid">${specs.map((spec) => editorControl(spec, current[spec[0]] || "")).join("")}</div></section>`);
+  const groups = PROJECT_FIELD_GROUPS.map(([title, specs]) => `<section class="ledger-editor-group"><h3>${escapeHtml(title)}</h3><div class="ledger-editor-grid">${specs.map((spec) => editorControl(spec, current)).join("")}</div></section>`);
   groups.push(renderPlatformEditor(current), renderPartnerEditor(current));
   elements.projectEditorFields.innerHTML = groups.join("");
   elements.projectEditorFields.querySelectorAll("[data-picker]").forEach(filterAssociations);
   updateProjectEditorDetailStages(current["当前细分阶段"]);
-  updateEndReason(elements.projectEditorFields);
+  updateAwardControls();
   elements.projectEditorDialog.showModal();
 }
 
@@ -1246,11 +1334,19 @@ function submitProjectEditor(event) {
     const source = input.dataset.editorSource;
     const key = input.dataset.editorKey;
     const value = input.value.trim();
-    if (source === "project") project[key] = value;
+    if (source === "project" && !input.disabled) project[key] = value;
   }
-  const reason = readEndReason(elements.projectEditorFields);
-  if (reason === null) return;
-  project["结束原因"] = reason;
+  if (isWon(project)) {
+    if (!(Number(project["合同额"]) > 0)) {
+      return invalidBidField(elements.projectEditorFields.querySelector('[data-editor-key="合同额"]'), "合同额应大于 0");
+    }
+    project["当前进度"] = "维护服务";
+  } else if (isWon(oldProject)) {
+    delete project["合同额"];
+  }
+  const archiveFields = readArchiveFields(elements.projectEditorFields);
+  if (!archiveFields) return;
+  applyArchiveFields(project, archiveFields);
   if (!field(project, "项目名称")) return;
   syncProjectPlatformLinks(project);
   syncProjectPartners(project);
@@ -1344,7 +1440,7 @@ function renderAll() {
   elements.editProjectButton.disabled = !selected || !masterReady();
   elements.archiveProjectButton.disabled = !selected || !masterReady();
   elements.deleteProjectButton.disabled = !selected || !masterReady();
-  elements.archiveProjectButton.textContent = selected && recordStatus(selected) === "已结束" ? "恢复项目" : "结束项目";
+  elements.archiveProjectButton.textContent = selected && recordStatus(selected) === "已结束" ? "恢复项目" : "归档项目";
 }
 
 async function handleLoad() {
@@ -1366,7 +1462,7 @@ async function handleLoad() {
       : `；已关联 ${boardCount} 个项目决策链白板`;
     showResult(masterReady()
       ? `已读取 ${state.projects.length} 个台账项目，可在线维护${boardStatus}。`
-      : "已读取旧版快照。为防止结束项目数据丢失，编辑功能已锁定，请先执行主档迁移。",
+      : "已读取旧版快照。为防止归档项目数据丢失，编辑功能已锁定，请先执行主档迁移。",
     masterReady() && !state.projectBoardLoadError ? "success" : "warning");
   } catch (error) {
     showResult(`读取失败：${error.message || error}`, "error");
@@ -1408,21 +1504,23 @@ elements.editProjectButton.addEventListener("click", () => {
 const endDialog = document.getElementById("endProjectDialog");
 for (const container of [endDialog, elements.projectEditorFields]) {
   container.addEventListener("change", (event) => {
+    if (event.target.dataset.editorKey === "中标状态") updateAwardControls();
     if (["记录状态", "结束原因"].includes(event.target.dataset.editorKey)) {
       updateEndReason(container);
       if (event.target.value === "其它") container.querySelector("[data-custom-reason]").focus();
     }
   });
   container.addEventListener("input", (event) => {
-    if (event.target.matches("[data-custom-reason]")) event.target.setCustomValidity("");
+    if (event.target.matches('[data-custom-reason], [data-loss], [data-editor-key="合同额"]')) event.target.setCustomValidity("");
   });
 }
 
-function setProjectEnd(project, reason) {
-  project["记录状态"] = reason ? "已结束" : "正常";
-  project["结束原因"] = reason;
+function setProjectEnd(project, archiveFields) {
+  const archived = Boolean(archiveFields);
+  applyArchiveFields(project, archiveFields || {"结束原因": ""});
+  project["记录状态"] = archived ? "已结束" : "正常";
   project["最近更新时间"] = nowText();
-  markDirty(`项目已${reason ? "结束" : "恢复"}并暂存，点击“保存到 GitHub”后生效。`);
+  markDirty(`项目已${archived ? "归档" : "恢复"}并暂存，点击“保存到 GitHub”后生效。`);
   renderAll();
 }
 
@@ -1430,21 +1528,22 @@ elements.archiveProjectButton.addEventListener("click", () => {
   const project = state.projects.find((row) => field(row, "project_id") === state.selectedProjectId);
   if (!project) return;
   if (recordStatus(project) === "已结束") {
-    if (confirm(`确定恢复“${field(project, "项目名称")}”吗？`)) setProjectEnd(project, "");
+    if (confirm(`确定恢复“${field(project, "项目名称")}”吗？`)) setProjectEnd(project, null);
     return;
   }
   endDialog.dataset.projectId = state.selectedProjectId;
   document.getElementById("endProjectName").textContent = field(project, "项目名称");
-  document.getElementById("endProjectFields").innerHTML = endReasonControls();
+  document.getElementById("endProjectFields").innerHTML = endReasonControls(project);
+  endDialog.querySelector('[value="未中标"]').disabled = isWon(project);
   updateEndReason(endDialog);
   endDialog.showModal();
 });
 document.getElementById("endProjectForm").addEventListener("submit", (event) => {
   event.preventDefault();
   const project = state.projects.find((row) => field(row, "project_id") === endDialog.dataset.projectId);
-  const reason = readEndReason(endDialog);
-  if (!project || !reason) return;
-  setProjectEnd(project, reason);
+  const archiveFields = readArchiveFields(endDialog);
+  if (!project || !archiveFields) return;
+  setProjectEnd(project, archiveFields);
   endDialog.close();
 });
 elements.deleteProjectButton.addEventListener("click", () => {

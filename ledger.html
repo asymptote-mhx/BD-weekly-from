@@ -12,7 +12,9 @@
     .ledger-platform-editor input[type="search"] { margin-top: 12px; }
     .ledger-platform-editor [role="status"] { margin-top: 8px; font-size: 13px; color: var(--muted); }
     .ledger-platform-editor .ledger-platform-choice-grid { margin-top: 6px; }
-    #endProjectDialog { width: min(440px, 92vw); }
+    #endProjectDialog { width: min(440px, 92vw); max-height: 90dvh; overflow-y: auto; }
+    #endProjectDialog input, #projectEditorFields input[type="number"] { min-width: 0; font-variant-numeric: tabular-nums; }
+    .ledger-bid-label { color: var(--accent, #226454); margin-right: 6px; font-size: .9em; white-space: nowrap; }
     #endProjectDialog label { display: grid; gap: 6px; margin: 14px 0; }
     #endProjectDialog h2 { margin: 0; }
     #endProjectDialog footer { gap: 10px; }
@@ -88,7 +90,8 @@
           </select>
           <select id="statusFilter" aria-label="记录状态筛选">
             <option value="正常">正常项目</option>
-            <option value="已结束">已结束项目</option>
+            <option value="已中标">中标项目</option>
+            <option value="已结束">已归档项目</option>
             <option value="">全部记录</option>
           </select>
           <select id="sortBy" aria-label="排序">
@@ -115,7 +118,7 @@
           </div>
           <div class="ledger-record-actions">
             <button id="editProjectButton" type="button" disabled>编辑项目</button>
-            <button id="archiveProjectButton" type="button" disabled>结束项目</button>
+            <button id="archiveProjectButton" type="button" disabled>归档项目</button>
             <button id="deleteProjectButton" class="danger-button" type="button" disabled>永久删除错误项目</button>
           </div>
         </header>
@@ -136,10 +139,10 @@
 
   <dialog id="endProjectDialog" class="resource-dialog" aria-labelledby="endProjectTitle">
     <form id="endProjectForm" method="dialog">
-      <header><h2 id="endProjectTitle">结束项目</h2><button type="button" data-close-dialog>取消</button></header>
+      <header><h2 id="endProjectTitle">归档项目</h2><button type="button" data-close-dialog>取消</button></header>
       <p id="endProjectName"></p>
       <div id="endProjectFields"></div>
-      <footer><span class="muted">确认后暂存，保存到 GitHub 后生效。</span><button type="submit">确认结束</button></footer>
+      <footer><span class="muted">确认后暂存，保存到 GitHub 后生效。</span><button type="submit">确认归档</button></footer>
     </form>
   </dialog>
 
@@ -176,7 +179,7 @@
   <script src="partner_core.js?v=20261218-ledger-1"></script>
   <script src="partner_api.js?v=20261002-ledger-board-1"></script>
   <script src="partner_board.js?v=20261002-ledger-board-1"></script>
-  <script src="ledger_view.js?v=20261218-ledger-1"></script>
+  <script src="ledger_view.js?v=20261218-ledger-2"></script>
   <script src="partner_ledger_bridge.js?v=20260927-partners-1"></script>
 </body>
 </html>
