@@ -15,6 +15,13 @@
     #endProjectDialog { width: min(440px, 92vw); max-height: 90dvh; overflow-y: auto; }
     #endProjectDialog input, #projectEditorFields input[type="number"] { min-width: 0; font-variant-numeric: tabular-nums; }
     .ledger-bid-label { color: var(--accent, #226454); margin-right: 6px; font-size: .9em; white-space: nowrap; }
+    .project-card.paused-card { background: #fff3cc; border-color: #ce9c39; border-left-color: #94620c; }
+    .paused-card .stage-block { flex-direction: column; gap: 5px; background: #805509; color: #fff; box-shadow: none; }
+    .paused-card .stage-block small { font-size: 12px; font-weight: 500; }
+    .paused-card .project-name, #detailSubtitle.paused { color: #704806; }
+    .ledger-record-actions { flex-wrap: wrap; }
+    .ledger-record-actions button { white-space: nowrap; }
+    #pauseProjectButton[hidden] { display: none; }
     #endProjectDialog label { display: grid; gap: 6px; margin: 14px 0; }
     #endProjectDialog h2 { margin: 0; }
     #endProjectDialog footer { gap: 10px; }
@@ -89,7 +96,9 @@
             <option value="">全部技术配合组</option>
           </select>
           <select id="statusFilter" aria-label="记录状态筛选">
+            <option value="未归档">未归档项目</option>
             <option value="正常">正常项目</option>
+            <option value="暂缓">暂缓项目</option>
             <option value="已中标">中标项目</option>
             <option value="已结束">已归档项目</option>
             <option value="">全部记录</option>
@@ -118,6 +127,7 @@
           </div>
           <div class="ledger-record-actions">
             <button id="editProjectButton" type="button" disabled>编辑项目</button>
+            <button id="pauseProjectButton" type="button" hidden>暂缓项目</button>
             <button id="archiveProjectButton" type="button" disabled>归档项目</button>
             <button id="deleteProjectButton" class="danger-button" type="button" disabled>永久删除错误项目</button>
           </div>
@@ -179,7 +189,7 @@
   <script src="partner_core.js?v=20261218-ledger-1"></script>
   <script src="partner_api.js?v=20261002-ledger-board-1"></script>
   <script src="partner_board.js?v=20261002-ledger-board-1"></script>
-  <script src="ledger_view.js?v=20261218-ledger-2"></script>
+  <script src="ledger_view.js?v=20261218-ledger-3"></script>
   <script src="partner_ledger_bridge.js?v=20260927-partners-1"></script>
 </body>
 </html>

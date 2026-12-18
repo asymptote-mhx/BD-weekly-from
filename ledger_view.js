@@ -43,7 +43,7 @@ const TECHNICAL_GROUP_OPTIONS = [...TECHNICAL_GROUP_PRESETS, "外部团队"];
 const END_REASONS = ["未中标", "商务评价放弃", "已竣工", "其它"];
 const PROJECT_FIELD_GROUPS = [
   ["项目状态", [
-    ["项目名称", "项目名称", "text", true], ["记录状态", "记录状态", "select", false, ["正常", "已结束", "已合并"]],
+    ["项目名称", "项目名称", "text", true], ["记录状态", "记录状态", "select", false, ["正常", "暂缓", "已结束", "已合并"]],
     ["中标状态", "中标状态", "select", false, ["已中标"]],
     ["合同额", "合同额（万元，必填）", "number"],
     ["结束原因", "归档原因", "select", false, END_REASONS],
@@ -114,6 +114,7 @@ const elements = {
   detailBody: document.getElementById("detailBody"),
   editProjectButton: document.getElementById("editProjectButton"),
   archiveProjectButton: document.getElementById("archiveProjectButton"),
+  pauseProjectButton: document.getElementById("pauseProjectButton"),
   deleteProjectButton: document.getElementById("deleteProjectButton"),
   projectEditorDialog: document.getElementById("projectEditorDialog"),
   projectEditorForm: document.getElementById("projectEditorForm"),
@@ -718,11 +719,25 @@ function renderPlatformSection(project) {
 
 function recordStatus(project) {
   const status = field(project, "记录状态") || "正常";
+  if (status === "正常" && field(project, "推进状态") === "暂缓") return "暂缓";
   return status === "已归档" ? "已结束" : status;
 }
 
+// 周报和本地同步只读取“正常”记录，暂缓不改变项目的归档状态。
+function setRecordStatus(project, status) {
+  project["记录状态"] = status === "暂缓" ? "正常" : status || "正常";
+  if (status === "暂缓") project["推进状态"] = "暂缓";
+  else if (project["推进状态"] === "暂缓") delete project["推进状态"];
+}
+
 function isActiveProject(project) {
-  return recordStatus(project) === "正常";
+  return ["正常", "暂缓"].includes(recordStatus(project));
+}
+
+function matchesRecordFilter(project, status) {
+  if (status === "未归档") return isActiveProject(project);
+  if (status === "已中标") return isActiveProject(project) && isWon(project);
+  return !status || recordStatus(project) === status;
 }
 
 function isWon(project) {
@@ -769,7 +784,7 @@ function applyFilters() {
       && (!progress || field(project, "当前进度") === progress)
       && (!region || field(project, "地区") === region)
       && (!technical || field(project, "技术配合类型") === technical)
-      && (!status || (status === "已中标" ? isActiveProject(project) && isWon(project) : recordStatus(project) === status));
+      && matchesRecordFilter(project, status);
   }).sort((a, b) => compareProjects(a, b, sortBy));
 }
 
@@ -840,8 +855,9 @@ function cardClass(project) {
 
 function renderProjectList() {
   const normalCount = state.projects.filter((project) => recordStatus(project) === "正常").length;
+  const pausedCount = state.projects.filter((project) => recordStatus(project) === "暂缓").length;
   const endedCount = state.projects.filter((project) => recordStatus(project) === "已结束").length;
-  elements.projectCount.textContent = `当前 ${state.filtered.length} 个；正常 ${normalCount} 个，已归档 ${endedCount} 个，总计 ${state.projects.length} 个`;
+  elements.projectCount.textContent = `当前 ${state.filtered.length} 个；正常 ${normalCount} 个，暂缓 ${pausedCount} 个，已归档 ${endedCount} 个，总计 ${state.projects.length} 个`;
   if (!state.filtered.length) {
     elements.projectList.innerHTML = '<div class="empty-state">没有匹配的项目。</div>';
     return;
@@ -849,9 +865,11 @@ function renderProjectList() {
   elements.projectList.innerHTML = state.filtered.map((project) => {
     const id = field(project, "project_id");
     const active = id === state.selectedProjectId ? " active" : "";
+    const paused = recordStatus(project) === "暂缓";
+    const progress = escapeHtml(field(project, "当前进度") || "未指定");
     return `
-      <button class="project-card ${cardClass(project)}${active}" type="button" data-project-id="${escapeHtml(id)}">
-        <span class="stage-block ${stageClass(project)}">${escapeHtml(field(project, "当前进度") || "未指定")}</span>
+      <button class="project-card ${paused ? "paused-card" : cardClass(project)}${active}" type="button" data-project-id="${escapeHtml(id)}">
+        <span class="stage-block ${paused ? "" : stageClass(project)}">${paused ? `暂缓<small>${progress}</small>` : progress}</span>
         <span>
           <span class="project-card-topline">
             <strong class="project-name">${isWon(project) ? '<span class="ledger-bid-label">已中标</span>' : ""}${escapeHtml(field(project, "项目名称") || "未命名项目")}</strong>
@@ -1096,7 +1114,8 @@ function exportMeetingListExcelHtml() {
     const won = isWon(project);
     const cells = [
       field(project, "项目优先级"), field(project, "项目名称"), won ? "已中标" : "",
-      field(project, "技术配合类型") || "未分组", meetingScale(project), field(project, "当前进度"),
+      field(project, "技术配合类型") || "未分组", meetingScale(project),
+      field(project, "当前进度") + (recordStatus(project) === "暂缓" ? "（暂缓）" : ""),
       normalizeDetailStage(field(project, "当前细分阶段")), field(project, "下一节点时间"),
       field(project, "预估合同额"), won ? field(project, "合同额") : "",
     ];
@@ -1350,7 +1369,7 @@ function submitProjectEditor(event) {
   if (!field(project, "项目名称")) return;
   syncProjectPlatformLinks(project);
   syncProjectPartners(project);
-  project["记录状态"] = field(project, "记录状态") || "正常";
+  setRecordStatus(project, field(project, "记录状态"));
   project["最近更新时间"] = nowText();
   const index = state.projects.findIndex((row) => field(row, "project_id") === projectId);
   if (index === -1) state.projects.unshift(project); else state.projects[index] = project;
@@ -1409,6 +1428,8 @@ function submitProgressEditor(event) {
 
 function renderProjectDetail() {
   const project = state.projects.find((item) => field(item, "project_id") === state.selectedProjectId);
+  const paused = project && recordStatus(project) === "暂缓";
+  elements.detailSubtitle.classList.toggle("paused", Boolean(paused));
   if (!project) {
     elements.detailTitle.textContent = "请选择项目";
     elements.detailSubtitle.textContent = "从左侧选择项目查看台账详情。";
@@ -1417,7 +1438,7 @@ function renderProjectDetail() {
   }
   const id = field(project, "project_id");
   elements.detailTitle.textContent = field(project, "项目名称") || "未命名项目";
-  elements.detailSubtitle.textContent = `${field(project, "地区") || "未填地区"} · ${field(project, "当前进度") || "未填进度"} · ${normalizeDetailStage(field(project, "当前细分阶段")) || "未填阶段"}`;
+  elements.detailSubtitle.textContent = `${paused ? "暂缓 · " : ""}${field(project, "地区") || "未填地区"} · ${field(project, "当前进度") || "未填进度"} · ${normalizeDetailStage(field(project, "当前细分阶段")) || "未填阶段"}`;
   elements.detailBody.innerHTML = `
     ${renderKeyGrid(project)}
     ${renderPlatformSection(project)}
@@ -1438,6 +1459,8 @@ function renderAll() {
   renderProjectDetail();
   const selected = state.projects.find((row) => field(row, "project_id") === state.selectedProjectId);
   elements.editProjectButton.disabled = !selected || !masterReady();
+  elements.pauseProjectButton.hidden = !selected || !isActiveProject(selected) || !masterReady();
+  elements.pauseProjectButton.textContent = selected && recordStatus(selected) === "暂缓" ? "恢复推进" : "暂缓项目";
   elements.archiveProjectButton.disabled = !selected || !masterReady();
   elements.deleteProjectButton.disabled = !selected || !masterReady();
   elements.archiveProjectButton.textContent = selected && recordStatus(selected) === "已结束" ? "恢复项目" : "归档项目";
@@ -1518,11 +1541,21 @@ for (const container of [endDialog, elements.projectEditorFields]) {
 function setProjectEnd(project, archiveFields) {
   const archived = Boolean(archiveFields);
   applyArchiveFields(project, archiveFields || {"结束原因": ""});
-  project["记录状态"] = archived ? "已结束" : "正常";
+  setRecordStatus(project, archived ? "已结束" : "正常");
   project["最近更新时间"] = nowText();
   markDirty(`项目已${archived ? "归档" : "恢复"}并暂存，点击“保存到 GitHub”后生效。`);
   renderAll();
 }
+
+elements.pauseProjectButton.addEventListener("click", () => {
+  const project = state.projects.find(row => field(row, "project_id") === state.selectedProjectId);
+  if (!project || !masterReady() || !isActiveProject(project)) return;
+  const resume = recordStatus(project) === "暂缓";
+  setRecordStatus(project, resume ? "正常" : "暂缓");
+  project["最近更新时间"] = nowText();
+  markDirty(`“${field(project, "项目名称")}”已${resume ? "恢复推进" : "暂缓"}，点击“保存到 GitHub”后生效。`);
+  renderAll();
+});
 
 elements.archiveProjectButton.addEventListener("click", () => {
   const project = state.projects.find((row) => field(row, "project_id") === state.selectedProjectId);
