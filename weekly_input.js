@@ -1174,7 +1174,7 @@ function weeklySectionRows(section) {
 function weeklyNavItemDetail(section, row) {
   if (section === "projects") return row.querySelector('[data-weekly-field="name"]')?.value.trim() || row.querySelector("[data-ledger-project]")?.selectedOptions?.[0]?.textContent.trim() || "项目名称待填写";
   if (section === "visits") return row.querySelector("[data-visit-custom-unit]")?.value.trim() || row.querySelector('[data-weekly-field="platform_company_id"]')?.selectedOptions?.[0]?.textContent.trim() || row.querySelector("[data-visit-custom-people]")?.value.trim() || "拜访对象待填写";
-  return row.querySelector("[data-weekly-plan-custom-project]")?.value.trim() || row.querySelector("[data-weekly-plan-project-id]")?.selectedOptions?.[0]?.textContent.trim() || row.querySelector("[data-weekly-plan-item]")?.value.trim() || "计划内容待填写";
+  return weeklyPlanProjectName(row) || "综合工作";
 }
 
 function renderWeeklySectionNav() {
@@ -1192,7 +1192,11 @@ function renderWeeklySectionNav() {
   const rows = weeklySectionRows(state.activeWeeklySection);
   elements.weeklyNavSummaryTitle.textContent = config.title;
   elements.weeklyNavItems.innerHTML = rows.length ? rows.map((row, index) => {
-    const detail = weeklyNavItemDetail(state.activeWeeklySection, row).replace(/^选择[^｜]*$/, "");
+    const summary = weeklyNavItemDetail(state.activeWeeklySection, row);
+    if (state.activeWeeklySection === "plans") {
+      return `<button type="button" data-weekly-nav-index="${index}"><span>${escapeHtml(summary)}</span><small>${config.prefix} ${index + 1}</small></button>`;
+    }
+    const detail = summary.replace(/^选择[^｜]*$/, "");
     return `<button type="button" data-weekly-nav-index="${index}"><span>${config.prefix} ${index + 1}</span><small>${escapeHtml(detail || `${config.prefix}内容待填写`)}</small></button>`;
   }).join("") : `<p>暂无${config.title}内容。</p>`;
 }
@@ -1286,15 +1290,24 @@ function refreshPlanDependencies(wrapper, item = {}, resetCompany = false) {
   }
 }
 
+function weeklyPlanProjectName(wrapper) {
+  const projectId = wrapper.querySelector("[data-weekly-plan-project-id]")?.value;
+  const selectedName = projectId && state.ledgerProjects.find((project) => String(project.project_id || "") === projectId)?.["项目名称"];
+  return selectedName || wrapper.querySelector("[data-weekly-plan-custom-project]")?.value.trim() || wrapper.dataset.fallbackProject || "";
+}
+
+function updateWeeklyPlanHeading(wrapper) {
+  wrapper.querySelector("[data-weekly-plan-heading]").textContent = weeklyPlanProjectName(wrapper) || "综合工作";
+}
+
 function planResourceSnapshot(wrapper) {
   const projectId = wrapper.querySelector("[data-weekly-plan-project-id]")?.value || "";
   const companyId = wrapper.querySelector("[data-weekly-plan-company-id]")?.value || "";
-  const customProject = wrapper.querySelector("[data-weekly-plan-custom-project]")?.value.trim() || "";
   const customCompany = wrapper.querySelector("[data-weekly-plan-custom-company]")?.value.trim() || "";
   const people = selectedOptionData(wrapper.querySelector("[data-weekly-plan-people]"));
   return {
     project_id: projectId,
-    project: state.ledgerProjects.find((project) => String(project.project_id || "") === projectId)?.["项目名称"] || customProject || wrapper.dataset.fallbackProject || "",
+    project: weeklyPlanProjectName(wrapper),
     platform_company_id: companyId,
     platform_company: platformCompanies().find((company) => String(company.platform_company_id || "") === companyId)?.["平台公司名称"] || customCompany || wrapper.dataset.fallbackCompany || "",
     contact_person_ids: people.ids.join("、"),
@@ -1309,7 +1322,9 @@ function refreshPlanResourceSelectors() {
     const resolvedProjectId = snapshot.project_id || projectIdFromPlanItem(snapshot);
     projectSelect.innerHTML = ledgerProjectOptions(resolvedProjectId);
     refreshPlanDependencies(wrapper, { ...snapshot, project_id: resolvedProjectId });
+    updateWeeklyPlanHeading(wrapper);
   });
+  scheduleWeeklySectionNav();
 }
 
 function addWeeklyPlanItem(value = "", options = {}) {
@@ -1325,7 +1340,7 @@ function addWeeklyPlanItem(value = "", options = {}) {
   wrapper.dataset.fallbackCompany = item.platform_company || item.unit || "";
   wrapper.dataset.fallbackPeople = item.contact_people || "";
   wrapper.innerHTML = `
-    <div class="weekly-plan-heading"><strong class="weekly-work-index"></strong><span>下周工作</span></div>
+    <div class="weekly-plan-heading"><strong class="weekly-work-index"></strong><strong data-weekly-plan-heading></strong></div>
     <div class="weekly-plan-grid">
       <label>关联项目（可选）<select data-weekly-plan-project-id>${ledgerProjectOptions(projectId)}</select></label>
       <label>关联平台（可独立选择）<select data-weekly-plan-company-id>${planCompanyOptions(projectId, companyId, hasKnownCompany ? (item.platform_company || item.unit || "") : "")}</select></label>
@@ -1342,6 +1357,11 @@ function addWeeklyPlanItem(value = "", options = {}) {
     const snapshot = planResourceSnapshot(wrapper);
     wrapper.dataset.fallbackProject = "";
     refreshPlanDependencies(wrapper, { ...snapshot, project_id: projectSelect.value });
+    updateWeeklyPlanHeading(wrapper);
+  });
+  wrapper.querySelector("[data-weekly-plan-custom-project]").addEventListener("input", () => {
+    wrapper.dataset.fallbackProject = "";
+    updateWeeklyPlanHeading(wrapper);
   });
   companySelect.addEventListener("change", () => {
     wrapper.dataset.fallbackCompany = "";
@@ -1349,6 +1369,7 @@ function addWeeklyPlanItem(value = "", options = {}) {
     refreshPlanDependencies(wrapper);
   });
   refreshPlanDependencies(wrapper, item);
+  updateWeeklyPlanHeading(wrapper);
   prependWeeklyRow(elements.weeklyPlanRows, wrapper, options);
 }
 
